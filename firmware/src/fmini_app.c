@@ -1051,7 +1051,7 @@ static uint32_t fa_sound_keys(void)
  * MIDI CLOCK (OFF by default: the internal clock, or USB / TRS) makes the ARP and the SEQ follow that input's MIDI clock. */
 #define FA_NPG 47u                                        /* the controls of the seven screens (FMG_PAGE: 8+8+9+6+4+4+8; CTRL's VOICES has no CC) */
 #define FA_NCC (FA_NPG + FA_AR_N)                         /* .. and the ARP pop-up's six lines */
-static uint8_t fa_gl;                                     /* 0 closed, 1 the list, 2 MIDI CC, 3 ABOUT, .. 9 USB AUDIO */
+static uint8_t fa_gl;                                     /* 0 closed, 1 the list, 2 MIDI CC, 3 ABOUT, .. 9 USB AUDIO, 10 KNOB CC MODE */
 #if BOARD_SMK37
 #define FA_GL_N 8u                                        /* GLOBAL's rows: the SMK-37 has PEDAL POLARITY (4) before FACTORY RESET */
 #define FA_GL_PED 4u
@@ -1068,8 +1068,8 @@ static uint8_t fa_gl;                                     /* 0 closed, 1 the lis
 static uint8_t fa_gl_row;                                 /* GLOBAL (fa_gl 1): 0 MIDI SETTINGS, 1 TUNING, 2 TRANSPOSE, 3 NOTE PRIORITY,
                                                            * 4 USB AUDIO (fa_gl 9), 5 FACTORY RESET (fa_gl 8: its question), 6 SUPPORT, 7 ABOUT;
                                                            * USB AUDIO (fa_gl 9): 0 USB SEND, 1 USB RETURN, 2 DIRECT;
-                                                           * MIDI SETTINGS (fa_gl 4): 0 MIDI IN, 1 CHANNEL, 2 MIDI CC, 3 KNOB CC OUT, 4 CLOCK,
-                                                           * 5 MONITOR;
+                                                           * MIDI SETTINGS (fa_gl 4): 0 MIDI IN, 1 CHANNEL, 2 MIDI CC, 3 KNOB CC OUT,
+                                                           * 4 KNOB CC MODE (fa_gl 10: 0..3 KNOB 1..4), 5 CLOCK, 6 MONITOR;
                                                            * on the SMK-37 (FA_MS_*): 0 MIDI OUT, 1 MIDI OUT CH, 2 MIDI IN CH, 3 MIDI IN CC,
                                                            * 4 MIDI CLOCK, 5 MIDI IN MONITOR (MIDI IN is always USB: its TRS jack is an OUT) */
 static uint16_t fa_tune_hz = 440;                         /* TUNING: the reference A, 410 .. 470 Hz (the global glo_tune_c) */
@@ -1086,11 +1086,12 @@ static const char *const FA_CLK[3] = {"OFF", "USB", "TRS"};
 static const char *const FA_OUT[3] = {"ALL", "USB", "TRS"};   /* MIDI OUT: smk_midi_out.c smk_out_mode */
 #else
 #define FA_NCLK 3u
-#define FA_MS_N 6u
+#define FA_MS_N 7u
 #define FA_MS_CC 2u
 #define FA_MS_KCC 3u                                      /* KNOB CC OUT (knob_cc_out.c) */
-#define FA_MS_CLK 4u
-#define FA_MS_MON 5u
+#define FA_MS_KMODE 4u                                    /* KNOB CC MODE (fa_gl 10: SMOOTH / BUTTON a knob) */
+#define FA_MS_CLK 5u
+#define FA_MS_MON 6u
 #endif
 static uint8_t fa_cc_i;                                   /* the control highlighted in MIDI CC */
 static uint8_t fa_cc[FA_NCC];                             /* its CC, 0 = none */
@@ -1180,6 +1181,7 @@ static void fa_cfg_defaults(void)                         /* GLOBAL's settings a
     fa_usb_apply();
 #if !BOARD_SMK37
     kcc_ch = 0;                                           /* KNOB CC OUT: OFF */
+    kcc_btn = 0;                                          /* KNOB CC MODE: the four SMOOTH */
 #endif
 }
 static void fa_cfg_load(void)
@@ -1220,6 +1222,8 @@ static void fa_cfg_load(void)
 #if !BOARD_SMK37
         {   uint32_t kb = *fa_cfg_byte(29u + FA_NCC);   /* KNOB CC OUT: 0xA0 | 0 OFF, 1..16 the channel; anything else (erased): OFF */
             kcc_ch = (uint8_t)((kb & 0xE0u) == 0xA0u && (kb & 0x1Fu) <= 16u ? kb & 0x1Fu : 0u);
+            kb = *fa_cfg_byte(30u + FA_NCC);              /* KNOB CC MODE: 0x50 | bit k, knob k BUTTON; anything else: SMOOTH */
+            kcc_btn = (uint8_t)((kb & 0xF0u) == 0x50u ? kb & 0x0Fu : 0u);
         }
 #endif
         /* (the FX settings are not read back: each factory patch carries its own, a saved one and the autosave theirs) */
@@ -1268,6 +1272,7 @@ static void fa_cfg_save(void)
     *fa_cfg_byte(28u + FA_NCC) = 0x5Au;
 #if !BOARD_SMK37
     *fa_cfg_byte(29u + FA_NCC) = (uint8_t)(0xA0u | kcc_ch);   /* KNOB CC OUT */
+    *fa_cfg_byte(30u + FA_NCC) = (uint8_t)(0x50u | (kcc_btn & 0x0Fu));   /* KNOB CC MODE */
 #endif
 #if BOARD_SMK37
     *fa_cfg_byte(21u + FA_NCC) = (uint8_t)(0x80u | smk_out_mode);
@@ -1693,6 +1698,18 @@ static void fa_gl_dialog(void)
         fa_usb_pct(b, fa_usb_dir);
         fa_line(96, "DIRECT", b, fa_gl_row == 2u);
         fa_ctext(120, 199, &AF_S, FA_SEL "  " FA_ALG "  " FA_GLO "=BACK", FA_MU);
+#if !BOARD_SMK37
+    } else if (fa_gl == 10u) {                            /* KNOB CC MODE: each knob SMOOTH or BUTTON (knob_cc_out.c) */
+        static const char *const KN[KCC_N] = {"KNOB 1", "KNOB 2", "KNOB 3", "KNOB 4"};
+        uint32_t k;
+        fa_frame("KNOB CC MODE");
+        for (k = 0; k < KCC_N; k++)
+            fa_line((int32_t)(62u + 17u * k), KN[k], (kcc_btn >> k) & 1u ? "BUTTON" : "SMOOTH", fa_gl_row == k);
+        fa_ctext(120, 140, &AF_S, "SMOOTH: CC 102-105, 0-127", FA_MU);
+        fa_ctext(120, 156, &AF_S, "BUTTON: ONE PRESS PER CLICK", FA_MU);
+        fa_ctext(120, 172, &AF_S, "RIGHT CC 102-105, LEFT 106-109", FA_MU);
+        fa_ctext(120, 199, &AF_S, FA_SEL "  " FA_ALG "  " FA_GLO "=BACK", FA_MU);
+#endif
     } else if (fa_gl == 4u) {                             /* MIDI SETTINGS: the MIDI options, one folder down */
         fa_frame("MIDI SETTINGS");
 #if BOARD_SMK37
@@ -1721,8 +1738,9 @@ static void fa_gl_dialog(void)
         } else
             str_cpy(b, "OFF", 4);
         fa_line(113, "KNOB CC OUT", b, fa_gl_row == FA_MS_KCC);
-        fa_line(130, "MIDI CLOCK", FA_CLK[fa_clk], fa_gl_row == FA_MS_CLK);
-        fa_line(147, "MIDI MONITOR", ">", fa_gl_row == FA_MS_MON);
+        fa_line(130, "KNOB CC MODE", ">", fa_gl_row == FA_MS_KMODE);
+        fa_line(147, "MIDI CLOCK", FA_CLK[fa_clk], fa_gl_row == FA_MS_CLK);
+        fa_line(164, "MIDI MONITOR", ">", fa_gl_row == FA_MS_MON);
 #endif
         fa_ctext(120, 199, &AF_S, FA_SEL "  " FA_ALG "  " FA_GLO "=BACK", FA_MU);
     } else {                                              /* MIDI CC: a window of six lines on the list, a scroll bar */
@@ -1966,7 +1984,7 @@ static void fa_scene(void)
         fa_fr_dialog();
     else if (fa_gl == 5u)
         fa_mon_dialog();
-    else if (fa_gl == 1u || fa_gl == 2u || fa_gl == 4u || fa_gl == 7u || fa_gl == 9u)
+    else if (fa_gl == 1u || fa_gl == 2u || fa_gl == 4u || fa_gl == 7u || fa_gl == 9u || fa_gl == 10u)
         fa_gl_dialog();
     else if (fa_sc)
         fa_sc_dialog();
@@ -2019,7 +2037,7 @@ static uint32_t fa_signature(void)
     h = (h ^ fa_tp ^ (uint32_t)fa_clk << 1) * 16777619u;
     h = (h ^ fx_usb_send ^ (uint32_t)fa_usb_ret << 8 ^ (uint32_t)fa_usb_dir << 16) * 16777619u;   /* USB AUDIO */
 #if !BOARD_SMK37
-    h = (h ^ kcc_ch) * 16777619u;                         /* KNOB CC OUT */
+    h = (h ^ kcc_ch ^ (uint32_t)kcc_btn << 5) * 16777619u;   /* KNOB CC OUT, KNOB CC MODE */
 #endif
 #if BOARD_SMK37
     h = (h ^ smk_out_mode ^ (uint32_t)smk_out_ch << 2) * 16777619u;   /* MIDI OUT, MIDI OUT CH */
@@ -2517,6 +2535,12 @@ static void fa_buttons(uint32_t pressed)
             fa_gl_row = 0u;
         } else if (fa_gl == 2u)
             fa_gl = 4u;                                    /* MIDI CC -> MIDI SETTINGS (its row kept) */
+#if !BOARD_SMK37
+        else if (fa_gl == 10u) {                           /* KNOB CC MODE -> MIDI SETTINGS, on its row */
+            fa_gl = 4u;
+            fa_gl_row = FA_MS_KMODE;
+        }
+#endif
         else if (fa_gl == 4u || fa_gl == 3u) {             /* MIDI SETTINGS / ABOUT -> GLOBAL */
             fa_gl_row = fa_gl == 3u ? FA_GL_ABT : 0u;
             fa_gl = 1;
@@ -3109,6 +3133,9 @@ static void fa_input(void)
                 if (fa_gl_row == FA_MS_KCC) {               /* KNOB CC OUT: OFF, CH 1..16 */
                     kcc_ch = (uint8_t)clamp((int32_t)kcc_ch + (s > 0 ? 1 : -1), 0, 16);
                     fa_cfg_dirty = 1;
+                } else if (fa_gl_row == FA_MS_KMODE) {      /* KNOB CC MODE: its screen, on KNOB 1 */
+                    fa_gl = 10u;
+                    fa_gl_row = 0;
                 } else
 #endif
                 if (fa_gl_row == FA_MS_CC) {
@@ -3128,6 +3155,16 @@ static void fa_input(void)
                 fa_gl_row = (uint8_t)((fa_gl_row + 3u + (s > 0 ? 1u : 2u)) % 3u);
             if ((s = panel_enc(EN_ALGO)) != 0)
                 fa_usb_turn(fa_gl_row, s);
+#if !BOARD_SMK37
+        } else if (fa_gl == 10u) {                        /* KNOB CC MODE: SELECT picks a knob; ALGORITHM right BUTTON, left SMOOTH */
+            if ((s = panel_enc(EN_SELECT)) != 0)
+                fa_gl_row = (uint8_t)((fa_gl_row + KCC_N + (s > 0 ? 1u : KCC_N - 1u)) % KCC_N);
+            if ((s = panel_enc(EN_ALGO)) != 0) {
+                uint32_t bit = 1u << (fa_gl_row % KCC_N);
+                kcc_btn = (uint8_t)(s > 0 ? kcc_btn | bit : kcc_btn & ~bit);
+                fa_cfg_dirty = 1;
+            }
+#endif
         } else if (fa_gl == 2u) {
             if ((s = panel_enc(EN_SELECT)) != 0)
                 fa_cc_i = (uint8_t)((fa_cc_i + FA_NCC + (s > 0 ? 1u : FA_NCC - 1u)) % FA_NCC);
