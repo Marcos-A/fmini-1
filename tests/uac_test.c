@@ -784,6 +784,47 @@ static void test_ring48(void)
     uac_rate_set(44100);
 }
 
+/* USB SEND (FMini-1 GLOBAL > USB AUDIO): uac_gain scales what USB takes, at 44.1 kHz and through the 48 kHz resampler;
+ * 4096 (the default) is the signal exactly as it comes */
+static void test_send_gain(void)
+{
+    int32_t in[2 * 32], l[64], r[64], l2[64], r2[64];
+    uint32_t i, k, n, n2 = 0;
+    int ok = 1, ok48 = 1;
+    for (i = 0; i < 32u; i++) {
+        in[2u * i] = (int32_t)i * 900 - 14000;
+        in[2u * i + 1u] = 30000 - (int32_t)i * 1100;
+    }
+    memset(&uac, 0, sizeof uac);
+    usb.config = 1;
+    uac.feed = 1;
+    for (k = 0; k < 3u; k++) {                           /* 4096: exact; 2048: half (>> 12, floor); 0: silence */
+        static const uint16_t G[3] = {4096, 2048, 0};
+        uac_gain = G[k];
+        ua_w = ua_r = 0;
+        uac_tap(in, 32);
+        for (i = 0; i < 32u; i++) {
+            uint32_t f = ua_ring[i];
+            if ((int16_t)f != (in[2u * i] * G[k]) >> 12 || (int16_t)(f >> 16) != (in[2u * i + 1u] * G[k]) >> 12)
+                ok = 0;
+        }
+    }
+    for (k = 0; k < 2u; k++) {                           /* 48 kHz: the same input at 4096 and 2048, the same blocks */
+        rs_reset();
+        uac_gain = k ? 2048 : 4096;
+        for (i = 0; i < 6u; i++)
+            n = rs_block(in, 32, k ? l2 : l, k ? r2 : r);
+        if (k)
+            n2 = n;
+    }
+    for (i = 0; i < n2; i++)
+        if (abs(l2[i] * 2 - l[i]) > 2 || abs(r2[i] * 2 - r[i]) > 2)
+            ok48 = 0;
+    uac_gain = 4096;
+    check("USB SEND: uac_gain scales the 44.1 kHz ring exactly (4096 as it comes, 2048 half, 0 silent)", ok);
+    check("USB SEND: through the 48 kHz resampler, 2048 is half of 4096 (within rounding)", ok48 && n2 > 0u);
+}
+
 int main(void)
 {
     printf("-- USB audio input, CDC %s\n", T_CDC ? "on" : "off");
@@ -792,6 +833,7 @@ int main(void)
     test_rate();
     test_resampler();
     test_ring48();
+    test_send_gain();
     printf(fails ? "UAC TEST FAILED (%d)\n" : "uac: all ok\n", fails);
     return fails != 0;
 }

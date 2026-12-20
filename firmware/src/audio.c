@@ -31,13 +31,18 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
 #if FELUCCA_UAC
     uac_tap(out, n);                                    /* the USB audio input: the same master output */
 #endif
-    if (fx_usb_fixed)                                   /* USB LEVEL FIXED: USB took the full level, the DAC */
-        usb_fixed_dac(out, n);                          /* (speaker, headphones) gets MASTER's (fx.c) */
+    {   /* USB LEVEL FIXED: USB took the full level, the DAC (speaker, headphones) gets MASTER's (fx.c); DIRECT
+         * (FMini-1 USB AUDIO) scales what the DAC gets of the FM-1's own sound, after USB took it */
+        int32_t g = ((fx_usb_fixed ? (int32_t)song.master_q12 : 4096) * (int32_t)fx_dir_q12) >> 12;
+        if (g != 4096)
+            usb_fixed_dac(out, n, g);
+    }
     if (!scope_mix)                                     /* the HOME scope (SCOPE OUT): the music, before the click */
         for (i = 1; i < n; i += 2u)                     /* (MIX: fx.c mix_block took it) */
             scope_buf[scope_w++ & (SCOPE_N - 1u)] = (int16_t)out[2u * i];
 #if FELUCCA_UAC_OUT
-    usb_play_mix(out, n, (int32_t)song.master_q12);      /* the USB playback (EP3), at MASTER; not in the USB input */
+    usb_play_mix(out, n, ((int32_t)song.master_q12 * (int32_t)fx_ret_q12) >> 12);   /* the USB playback (EP3), at MASTER
+                                                         * and USB RETURN; not in the USB input */
 #endif
     click_render(out, n);                               /* the metronome (click.c): the DAC only, not USB */
     for (i = 0; i < n; i++) {

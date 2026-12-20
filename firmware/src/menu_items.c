@@ -264,7 +264,7 @@ static void menu_put(uint32_t row, uint32_t v)
             ui_rec_prefs = (uint8_t)(v ? ui_rec_prefs | f->bit >> 8 : ui_rec_prefs & ~(f->bit >> 8));
         else
             ui_prefs = (uint8_t)(v ? ui_prefs | f->bit : ui_prefs & ~f->bit);
-        fx_usb_fixed = (ui_prefs & PREF_USB_FIXED) != 0u;   /* (at once; every frame too: ui_input) */
+        fx_usb_fixed = (ui_prefs & PREF_USB_FIXED) != 0u || fx_usb_send <= 100u;   /* (at once; every frame too: ui_input) */
         scope_mix = (ui_prefs2 & (PREF_SCOPE_MIX >> 16)) != 0u;
 #if FELUCCA_CPU2
         if (row == MI_CPU2)                            /* (the second core starts at power-on only, main.c; and

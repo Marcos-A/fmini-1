@@ -506,6 +506,7 @@
       <tr><td class="k">TUNING</td><td>Afinação de referência do aparelho (440 Hz por padrão).</td></tr>
       <tr><td class="k">TRANSPOSE</td><td>Transpõe o teclado em semitons.</td></tr>
       <tr><td class="k">NOTE PRIORITY</td><td>Qual nota vale quando você toca mais de uma em MONO: LAST (a última tocada, o padrão), LOW (a mais grave) ou HIGH (a mais aguda).</td></tr>
+      <tr><td class="k">USB AUDIO</td><td>Níveis do áudio USB, para usar efeitos de um celular ou computador (veja abaixo).</td></tr>
       <tr><td class="k">FACTORY RESET</td><td>Volta aos presets de fábrica e às configurações globais. Pede confirmação.</td></tr>
       <tr><td class="k">SUPPORT FMINI-1</td><td>Como apoiar o projeto.</td></tr>
       <tr><td class="k">ABOUT</td><td>Versão do firmware e créditos. Também se abre segurando GLO por meio segundo.</td></tr>
@@ -520,6 +521,14 @@
       <div class="frame"><img src="../img/fm1-cc.webp" alt="MIDI CC page" width="720" height="720" style="image-rendering:pixelated;width:100%;border-radius:8px"></div>
       <figcaption><b>Figura 6.</b> A lista de CCs. Cada controle de CTRL tem um número de CC (TUNE 20, MOD MIX 21, LFO RATE 22, MOD OSC 23, MOD FLT 24). Para mudar um, a tela pede MIDI LEARN (SEND A CC): envie o CC pelo controlador e a linha passa a usá-lo.</figcaption>
     </figure>
+    <h3>Áudio USB</h3>
+    <p>Pelo USB o FM-1 envia o seu som a um celular ou computador e toca o que volta de lá, por exemplo um app de efeitos. Em GLO, USB AUDIO, em passos de 5%:</p>
+    <div class="tbl-wrap"><table class="tbl">
+      <tr><th>Linha</th><th>O que faz</th></tr>
+      <tr><td class="k">USB SEND</td><td>O nível do som enviado pelo USB. MASTER (o padrão) segue o knob MASTER, como sempre; um nível fixo (OFF a 100%) não depende do knob, que passa a valer só para o alto-falante e os fones.</td></tr>
+      <tr><td class="k">USB RETURN</td><td>O nível do som que volta pelo USB (100% por padrão). O knob MASTER também atua sobre ele.</td></tr>
+      <tr><td class="k">DIRECT</td><td>O nível do som do próprio FM-1 no alto-falante e nos fones (100% por padrão). Em OFF você ouve só o que volta pelo USB; o envio pelo USB não muda.</td></tr>
+    </table></div>
   </div>
   <div data-l="en">
     <p class="intro">GLO opens the GLOBAL menu, with the unit's settings (not the preset's). Turn to move line by line; press or turn a knob to go in.</p>
@@ -529,6 +538,7 @@
       <tr><td class="k">TUNING</td><td>The unit's reference tuning (440 Hz by default).</td></tr>
       <tr><td class="k">TRANSPOSE</td><td>Transposes the keyboard in semitones.</td></tr>
       <tr><td class="k">NOTE PRIORITY</td><td>Which note counts when you play several in MONO: LAST (the last one played, the default), LOW (the lowest) or HIGH (the highest).</td></tr>
+      <tr><td class="k">USB AUDIO</td><td>USB audio levels, for using effects on a phone or computer (see below).</td></tr>
       <tr><td class="k">FACTORY RESET</td><td>Back to the factory presets and the global settings. It asks for confirmation.</td></tr>
       <tr><td class="k">SUPPORT FMINI-1</td><td>How to support the project.</td></tr>
       <tr><td class="k">ABOUT</td><td>Firmware version and credits. Also opens by holding GLO for half a second.</td></tr>
@@ -543,6 +553,14 @@
       <div class="frame"><img src="../img/fm1-cc.webp" alt="MIDI CC page" width="720" height="720" style="image-rendering:pixelated;width:100%;border-radius:8px"></div>
       <figcaption><b>Figure 6.</b> The CC list. Each CTRL control has a CC number (TUNE 20, MOD MIX 21, LFO RATE 22, MOD OSC 23, MOD FLT 24). To change one, the screen asks for MIDI LEARN (SEND A CC): send the CC from your controller and the line uses it.</figcaption>
     </figure>
+    <h3>USB audio</h3>
+    <p>Over USB the FM-1 sends its sound to a phone or computer and plays what comes back, for example from an effects app. In GLO, USB AUDIO, in steps of 5%:</p>
+    <div class="tbl-wrap"><table class="tbl">
+      <tr><th>Line</th><th>What it does</th></tr>
+      <tr><td class="k">USB SEND</td><td>The level of the sound sent over USB. MASTER (the default) follows the MASTER knob, as always; a fixed level (OFF to 100%) does not depend on the knob, which then sets only the speaker and headphones.</td></tr>
+      <tr><td class="k">USB RETURN</td><td>The level of the sound coming back over USB (100% by default). The MASTER knob also applies to it.</td></tr>
+      <tr><td class="k">DIRECT</td><td>The level of the FM-1's own sound at the speaker and headphones (100% by default). At OFF you hear only what comes back over USB; what is sent over USB does not change.</td></tr>
+    </table></div>
   </div>
 </section>
 

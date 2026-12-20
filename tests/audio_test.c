@@ -181,6 +181,47 @@ static double usb_run(uint32_t fixed, uint32_t master, int dac_is_tap_scaled_ok[
     *dac_rms = dac / 300.0;
     return usb / 300.0;
 }
+/* FMini-1 GLOBAL > USB AUDIO, DIRECT (fx.c fx_dir_q12, audio.c audio_block): the FM-1's own sound at the DAC only, after
+ * USB took it. 100 % (the default): the DAC exactly as before; OFF: USB unchanged, the DAC silent; 50 %: the DAC exactly
+ * half of it (with USB SEND fixed: of MASTER's level). USB SEND's own level is usb.c uac_gain (uac_test, fmini_app_test). */
+static void usb_direct(void)
+{
+    int32_t out[2 * 32], ref[2 * 32], tap_ref[2 * 32];
+    static const struct { uint32_t fixed, master, dir; } C[4] = {{0, 4096, 4096}, {0, 4096, 0}, {0, 2048, 2048}, {1, 2048, 2048}};
+    uint32_t c, b, i;
+    int ok = 1, usb_same = 1, loud = 0;
+    for (c = 0; c < 4u; c++) {
+        for (b = 0; b < 2u; b++) {                         /* b 0: DIRECT 100 % (the reference), b 1: this case's DIRECT */
+            uint32_t k;
+            fresh();
+            lim_env = LIM_T; dc_l = dc_r = dce_l = dce_r = 0;
+            trk[0].p[P_VOICE] = V_POLY;
+            trk[0].p[P_DIST] = trk[0].p[P_CHOR] = trk[0].p[P_DLY] = trk[0].p[P_REV] = 0;
+            trk_note_on(&trk[0], 48, 110); trk_note_on(&trk[0], 55, 110);
+            fx_usb_fixed = (uint8_t)C[c].fixed;
+            song.master_q12 = C[c].master;
+            fx_dir_q12 = (uint16_t)(b ? C[c].dir : 4096u);
+            for (k = 0; k < 200u; k++)
+                audio_block(b ? out : ref, 32);
+            if (!b)
+                memcpy(tap_ref, host_tap, sizeof tap_ref);
+        }
+        for (i = 0; i < 64u; i++) {
+            int32_t m = C[c].fixed ? (int32_t)C[c].master : 4096;
+            int32_t want = ((host_tap[i] * ((m * (int32_t)C[c].dir) >> 12)) >> 12) << OUT_SHIFT;
+            if (C[c].dir == 4096u && !C[c].fixed)
+                want = host_tap[i] << OUT_SHIFT;           /* (the default: no multiply at all) */
+            if (out[i] != want) ok = 0;
+            if (host_tap[i] != tap_ref[i]) usb_same = 0;
+            if (host_tap[i] > 1000 || host_tap[i] < -1000) loud = 1;
+        }
+    }
+    fx_usb_fixed = 0;
+    fx_dir_q12 = 4096;
+    check("USB AUDIO DIRECT: the DAC is USB's signal times DIRECT (and MASTER with USB SEND fixed); OFF silences only the DAC",
+          ok && loud);
+    check("USB AUDIO DIRECT: what USB takes does not depend on DIRECT", usb_same);
+}
 static void usb_level(void)
 {
     int ok_full, ok_quiet, ok_off, ok_fixed, ok_fixed0;
@@ -276,6 +317,7 @@ int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     usb_level();
+    usb_direct();
     boot_keys();
     overload(); dma();
     printf(bad ? "audio: %d FAILED\n" : "audio: all passed\n", bad);

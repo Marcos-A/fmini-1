@@ -1051,7 +1051,7 @@ static uint32_t fa_sound_keys(void)
  * MIDI CLOCK (OFF by default: the internal clock, or USB / TRS) makes the ARP and the SEQ follow that input's MIDI clock. */
 #define FA_NPG 47u                                        /* the controls of the seven screens (FMG_PAGE: 8+8+9+6+4+4+8; CTRL's VOICES has no CC) */
 #define FA_NCC (FA_NPG + FA_AR_N)                         /* .. and the ARP pop-up's six lines */
-static uint8_t fa_gl;                                     /* 0 closed, 1 the list, 2 MIDI CC, 3 ABOUT */
+static uint8_t fa_gl;                                     /* 0 closed, 1 the list, 2 MIDI CC, 3 ABOUT, .. 9 USB AUDIO */
 #if BOARD_SMK37
 #define FA_GL_N 8u                                        /* GLOBAL's rows: the SMK-37 has PEDAL POLARITY (4) before FACTORY RESET */
 #define FA_GL_PED 4u
@@ -1059,13 +1059,15 @@ static uint8_t fa_gl;                                     /* 0 closed, 1 the lis
 #define FA_GL_SUP 6u
 #define FA_GL_ABT 7u
 #else
-#define FA_GL_N 7u
-#define FA_GL_FR 4u
-#define FA_GL_SUP 5u
-#define FA_GL_ABT 6u
+#define FA_GL_N 8u                                        /* the FM-1 has USB AUDIO (4) before FACTORY RESET */
+#define FA_GL_USB 4u
+#define FA_GL_FR 5u
+#define FA_GL_SUP 6u
+#define FA_GL_ABT 7u
 #endif
 static uint8_t fa_gl_row;                                 /* GLOBAL (fa_gl 1): 0 MIDI SETTINGS, 1 TUNING, 2 TRANSPOSE, 3 NOTE PRIORITY,
-                                                           * 4 FACTORY RESET (fa_gl 8: its question), 5 SUPPORT, 6 ABOUT;
+                                                           * 4 USB AUDIO (fa_gl 9), 5 FACTORY RESET (fa_gl 8: its question), 6 SUPPORT, 7 ABOUT;
+                                                           * USB AUDIO (fa_gl 9): 0 USB SEND, 1 USB RETURN, 2 DIRECT;
                                                            * MIDI SETTINGS (fa_gl 4): 0 MIDI IN, 1 CHANNEL, 2 MIDI CC, 3 CLOCK;
                                                            * on the SMK-37 (FA_MS_*): 0 MIDI OUT, 1 MIDI OUT CH, 2 MIDI IN CH, 3 MIDI IN CC,
                                                            * 4 MIDI CLOCK, 5 MIDI IN MONITOR (MIDI IN is always USB: its TRS jack is an OUT) */
@@ -1111,6 +1113,46 @@ static int fa_cc_valid(uint32_t cc) { return cc == 0u || ml_free_cc(cc); }
 /* the FX pop-ups' other globals (the settings still keep their bytes; a factory patch, a saved one and the autosave set them) */
 static const uint8_t FA_GID2[8] = {G_RTYPE, G_RDAMP, G_DTIME, G_DFDBK, G_ENGGO, G_CDEPTH, G_INFO, G_MIDI};
 static uint8_t *fa_cfg_byte(uint32_t i) { return &favorites.factory[7u + i / 32u][i % 32u]; }
+/* USB AUDIO (GLOBAL, the FM-1), for an effects processor on USB (a phone, a computer): USB SEND, what USB audio takes
+ * (MASTER: the output after the MASTER knob, as always; or a fixed 0..100 %, the MASTER knob then only for the speaker
+ * and headphones); USB RETURN, the level of the USB playback; DIRECT, the FM-1's own sound at the speaker and headphones
+ * (OFF: only the USB return is heard). Steps of 5 %. The defaults (MASTER, 100 %, 100 %) are the output as it always was.
+ * fx.c fx_usb_send / fx_dir_q12 / fx_ret_q12, usb.c uac_gain; kept with the settings (fa_cfg_save) */
+#define FA_USB_MASTER 0xFFu
+static uint8_t fa_usb_ret = 100, fa_usb_dir = 100;        /* (USB SEND is fx_usb_send itself: 0..100 or FA_USB_MASTER) */
+static void fa_usb_apply(void)
+{
+    uint32_t snd = fx_usb_send;
+#if FELUCCA_UAC
+    uac_gain = (uint16_t)(snd <= 100u ? snd * 4096u / 100u : 4096u);
+#endif
+    fx_dir_q12 = (uint16_t)(fa_usb_dir * 4096u / 100u);
+    fx_ret_q12 = (uint16_t)(fa_usb_ret * 4096u / 100u);
+    fx_usb_fixed = (ui_prefs & PREF_USB_FIXED) != 0u || snd <= 100u;   /* (ui_input does it each frame too) */
+}
+static void fa_usb_turn(uint32_t row, int32_t s)          /* ALGORITHM on a USB AUDIO line: 5 % a click */
+{
+    int32_t d = s > 0 ? 5 : -5;
+    if (row == 0u) {                                      /* USB SEND: 0 .. 100 %, then MASTER at the top */
+        int32_t v = fx_usb_send <= 100u ? (int32_t)fx_usb_send : 105;
+        v = clamp(v + d, 0, 105);
+        fx_usb_send = (uint8_t)(v > 100 ? FA_USB_MASTER : (uint32_t)v);
+    } else if (row == 1u)
+        fa_usb_ret = (uint8_t)clamp((int32_t)fa_usb_ret + d, 0, 100);
+    else
+        fa_usb_dir = (uint8_t)clamp((int32_t)fa_usb_dir + d, 0, 100);
+    fa_usb_apply();
+    fa_cfg_dirty = 1;
+}
+static void fa_usb_pct(char *b, uint32_t v)               /* 0 OFF, else "NN%" */
+{
+    if (!v) {
+        str_cpy(b, "OFF", 4);
+        return;
+    }
+    fmt_int(b, (int32_t)v);
+    str_cpy(b + str_len(b), "%", 2);
+}
 static void fa_cfg_defaults(void)                         /* GLOBAL's settings as they come (also FACTORY RESET) */
 {
     fm_midi_src = 3;
@@ -1130,6 +1172,10 @@ static void fa_cfg_defaults(void)                         /* GLOBAL's settings a
     glo_tune_c = 0;
     glo_transpose = 0;
     memcpy(fa_cc, FA_CC0, sizeof fa_cc);
+    fx_usb_send = FA_USB_MASTER;                          /* USB AUDIO: the output as it always was */
+    fa_usb_ret = 100;
+    fa_usb_dir = 100;
+    fa_usb_apply();
 }
 static void fa_cfg_load(void)
 {
@@ -1172,6 +1218,18 @@ static void fa_cfg_load(void)
             uint32_t c = *fa_cfg_byte(4u + i);
             fa_cc[i] = (uint8_t)(fa_cc_valid(c) ? c : FA_CC0[i]);
         }
+        if (*fa_cfg_byte(28u + FA_NCC) == 0x5Au) {        /* USB AUDIO: SEND, RETURN, DIRECT, only behind their marker (before
+                                                           * it the bytes were never written: anything there reads as the defaults) */
+            uint32_t sn = *fa_cfg_byte(25u + FA_NCC), rt = *fa_cfg_byte(26u + FA_NCC), dr = *fa_cfg_byte(27u + FA_NCC);
+            fx_usb_send = (uint8_t)(sn <= 100u && sn % 5u == 0u ? sn : FA_USB_MASTER);
+            fa_usb_ret = (uint8_t)(rt <= 100u && rt % 5u == 0u ? rt : 100u);
+            fa_usb_dir = (uint8_t)(dr <= 100u && dr % 5u == 0u ? dr : 100u);
+        } else {
+            fx_usb_send = FA_USB_MASTER;
+            fa_usb_ret = 100;
+            fa_usb_dir = 100;
+        }
+        fa_usb_apply();
     } else
         fa_cfg_defaults();
 }
@@ -1194,6 +1252,10 @@ static void fa_cfg_save(void)
     *fa_cfg_byte(19u + FA_NCC) = (uint8_t)(glo_transpose + 12);
     *fa_cfg_byte(20u + FA_NCC) = glo_note_prio;
     *fa_cfg_byte(17u + FA_NCC) = (uint8_t)(0xC0u | fa_clk);
+    *fa_cfg_byte(25u + FA_NCC) = fx_usb_send;             /* USB AUDIO (fa_cfg_load: behind the marker) */
+    *fa_cfg_byte(26u + FA_NCC) = fa_usb_ret;
+    *fa_cfg_byte(27u + FA_NCC) = fa_usb_dir;
+    *fa_cfg_byte(28u + FA_NCC) = 0x5Au;
 #if BOARD_SMK37
     *fa_cfg_byte(21u + FA_NCC) = (uint8_t)(0x80u | smk_out_mode);
     *fa_cfg_byte(22u + FA_NCC) = smk_out_ch;
@@ -1599,10 +1661,24 @@ static void fa_gl_dialog(void)
         fa_line(113, "NOTE PRIORITY", glo_note_prio == 2u ? "HIGH" : glo_note_prio == 0u ? "LAST" : "LOW", fa_gl_row == 3u);
 #if BOARD_SMK37
         fa_line(62 + 17 * FA_GL_PED, "PEDAL POLARITY", sus_rev ? "REVERSE" : "NORMAL", fa_gl_row == FA_GL_PED);
+#else
+        fa_line(62 + 17 * FA_GL_USB, "USB AUDIO", ">", fa_gl_row == FA_GL_USB);
 #endif
         fa_line(62 + 17 * FA_GL_FR, "FACTORY RESET", ">", fa_gl_row == FA_GL_FR);
         fa_line(62 + 17 * FA_GL_SUP, "SUPPORT FMINI-1", ">", fa_gl_row == FA_GL_SUP);
         fa_line(62 + 17 * FA_GL_ABT, "ABOUT", ">", fa_gl_row == FA_GL_ABT);
+        fa_ctext(120, 199, &AF_S, FA_SEL "  " FA_ALG "  " FA_GLO "=BACK", FA_MU);
+    } else if (fa_gl == 9u) {                             /* USB AUDIO: the levels of USB SEND, USB RETURN, DIRECT */
+        fa_frame("USB AUDIO");
+        if (fx_usb_send <= 100u)
+            fa_usb_pct(b, fx_usb_send);
+        else
+            str_cpy(b, "MASTER", 8);
+        fa_line(62, "USB SEND", b, fa_gl_row == 0u);
+        fa_usb_pct(b, fa_usb_ret);
+        fa_line(79, "USB RETURN", b, fa_gl_row == 1u);
+        fa_usb_pct(b, fa_usb_dir);
+        fa_line(96, "DIRECT", b, fa_gl_row == 2u);
         fa_ctext(120, 199, &AF_S, FA_SEL "  " FA_ALG "  " FA_GLO "=BACK", FA_MU);
     } else if (fa_gl == 4u) {                             /* MIDI SETTINGS: the MIDI options, one folder down */
         fa_frame("MIDI SETTINGS");
@@ -1871,7 +1947,7 @@ static void fa_scene(void)
         fa_fr_dialog();
     else if (fa_gl == 5u)
         fa_mon_dialog();
-    else if (fa_gl == 1u || fa_gl == 2u || fa_gl == 4u || fa_gl == 7u)
+    else if (fa_gl == 1u || fa_gl == 2u || fa_gl == 4u || fa_gl == 7u || fa_gl == 9u)
         fa_gl_dialog();
     else if (fa_sc)
         fa_sc_dialog();
@@ -1922,6 +1998,7 @@ static uint32_t fa_signature(void)
     for (i = 0; i < FA_NCC; i++)
         h = (h ^ fa_cc[i]) * 16777619u;
     h = (h ^ fa_tp ^ (uint32_t)fa_clk << 1) * 16777619u;
+    h = (h ^ fx_usb_send ^ (uint32_t)fa_usb_ret << 8 ^ (uint32_t)fa_usb_dir << 16) * 16777619u;   /* USB AUDIO */
 #if BOARD_SMK37
     h = (h ^ smk_out_mode ^ (uint32_t)smk_out_ch << 2) * 16777619u;   /* MIDI OUT, MIDI OUT CH */
 #endif
@@ -2421,6 +2498,11 @@ static void fa_buttons(uint32_t pressed)
         else if (fa_gl == 4u || fa_gl == 3u) {             /* MIDI SETTINGS / ABOUT -> GLOBAL */
             fa_gl_row = fa_gl == 3u ? FA_GL_ABT : 0u;
             fa_gl = 1;
+#if !BOARD_SMK37
+        } else if (fa_gl == 9u) {                          /* USB AUDIO -> GLOBAL, on its row */
+            fa_gl_row = FA_GL_USB;
+            fa_gl = 1;
+#endif
         } else
             fa_gl_close();
         return;
@@ -2930,7 +3012,7 @@ static void fa_input(void)
             (void)panel_enc(EN_K1 + k);
         (void)panel_enc(EN_PRESET);
         if (fa_gl == 1u) {                                /* GLOBAL: MIDI SETTINGS, TUNING, TRANSPOSE, NOTE PRIORITY, FACTORY RESET,
-                                                           * SUPPORT, ABOUT */
+                                                           * SUPPORT, ABOUT (the FM-1: USB AUDIO before FACTORY RESET) */
             if ((s = panel_enc(EN_SELECT)) != 0)
                 fa_gl_row = (uint8_t)((fa_gl_row + FA_GL_N + (s > 0 ? 1u : FA_GL_N - 1u)) % FA_GL_N);
             if ((s = panel_enc(EN_ALGO)) != 0) {
@@ -2956,6 +3038,10 @@ static void fa_input(void)
                 } else if (fa_gl_row == FA_GL_PED) {         /* PEDAL POLARITY: NORMAL, REVERSE */
                     sus_rev ^= 1u;
                     fa_cfg_dirty = 1;
+#else
+                } else if (fa_gl_row == FA_GL_USB) {
+                    fa_gl = 9u;                            /* USB AUDIO: its first line */
+                    fa_gl_row = 0u;
 #endif
                 } else if (fa_gl_row == FA_GL_FR) {
                     fa_gl = 8u;                            /* FACTORY RESET: its question, NO first */
@@ -3009,6 +3095,11 @@ static void fa_input(void)
                     fa_mon_off = 0;
                 }
             }
+        } else if (fa_gl == 9u) {                         /* USB AUDIO: SELECT picks a line, ALGORITHM turns it */
+            if ((s = panel_enc(EN_SELECT)) != 0)
+                fa_gl_row = (uint8_t)((fa_gl_row + 3u + (s > 0 ? 1u : 2u)) % 3u);
+            if ((s = panel_enc(EN_ALGO)) != 0)
+                fa_usb_turn(fa_gl_row, s);
         } else if (fa_gl == 2u) {
             if ((s = panel_enc(EN_SELECT)) != 0)
                 fa_cc_i = (uint8_t)((fa_cc_i + FA_NCC + (s > 0 ? 1u : FA_NCC - 1u)) % FA_NCC);

@@ -1325,6 +1325,9 @@ static inline int32_t uac_s16(int32_t v)
 {
     return v > 32767 ? 32767 : v < -32768 ? -32768 : v;
 }
+/* USB SEND (FMini-1 GLOBAL > USB AUDIO, fmini_app.c): the level of what USB audio takes, Q12 (4096 = as it comes, the
+ * default: then (v * 4096) >> 12 is v, and the USB input is what it always was). Set by the main loop, read once a block. */
+static volatile uint16_t uac_gain = 4096;
 
 #if FELUCCA_UAC_48K
 /* 44.1 -> 48 kHz (x 160 / 147), one block: each input frame enters the history, then the 1 or 2 output
@@ -1337,9 +1340,10 @@ static __attribute__((noinline)) void uac_tap48(const int32_t *out, uint32_t n)
         uac.overruns++;
         return;
     }
+    int32_t g = (int32_t)uac_gain;
     for (i = 0; i < n; i++) {
         uint32_t s = h & (RS_H - 1u);
-        int16_t l = (int16_t)uac_s16(out[2u * i]), r = (int16_t)uac_s16(out[2u * i + 1u]);
+        int16_t l = (int16_t)uac_s16((out[2u * i] * g) >> 12), r = (int16_t)uac_s16((out[2u * i + 1u] * g) >> 12);
         rs.l[s] = rs.l[s + RS_H] = l;
         rs.r[s] = rs.r[s + RS_H] = r;
         h++;
@@ -1388,6 +1392,7 @@ static __attribute__((noinline)) void uac_tap48(const int32_t *out, uint32_t n)
 static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)   /* audio ISR: one block (Q15) */
 {
     uint32_t w = ua_w, i;
+    int32_t g = (int32_t)uac_gain;                      /* USB SEND (4096: as it comes) */
     if (!uac.feed)
         return;
 #if FELUCCA_UAC_48K
@@ -1410,11 +1415,12 @@ static __attribute__((noinline)) void uac_tap(const int32_t *out, uint32_t n)   
                                              (uint32_t)(uint16_t)(int16_t)((int32_t)q2 * 1000 - 25000) << 16;
         }
         (void)out;
+        (void)g;
     }
 #else
     for (i = 0; i < n; i++)
-        ua_ring[(w + i) & (UA_N - 1u)] = (uint32_t)(uint16_t)uac_s16(out[2u * i]) |
-                                         (uint32_t)(uint16_t)uac_s16(out[2u * i + 1u]) << 16;
+        ua_ring[(w + i) & (UA_N - 1u)] = (uint32_t)(uint16_t)uac_s16((out[2u * i] * g) >> 12) |
+                                         (uint32_t)(uint16_t)uac_s16((out[2u * i + 1u] * g) >> 12) << 16;
 #endif
     RING_PUBLISH();
     ua_w = w + n;

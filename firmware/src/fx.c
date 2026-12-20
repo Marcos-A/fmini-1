@@ -202,13 +202,18 @@ static int32_t lim_env = LIM_T;
  * full MASTER level, USB audio takes that (audio.c uac_tap), and only then does MASTER scale what the DAC gets
  * (usb_fixed_dac). MASTER (0, the default): MASTER before master_out, as always (USB follows the knob) */
 static volatile uint8_t fx_usb_fixed;
+/* FMini-1 GLOBAL > USB AUDIO (fmini_app.c fa_usb_apply), for using the FM-1 with an effects processor over USB:
+ * USB SEND 0xFF = MASTER (USB takes the output after MASTER, as always), 0..100 = a fixed level, MASTER after
+ * (fx_usb_fixed, usb.c uac_gain); DIRECT, the FM-1's own sound at the speaker and headphones, and USB RETURN, the
+ * USB playback, both Q12 (4096 = as it comes, the default: the output is then what it always was). */
+static volatile uint8_t fx_usb_send = 0xFFu;
+static volatile uint16_t fx_dir_q12 = 4096, fx_ret_q12 = 4096;
 #define MASTER_FULL 4096                /* main.c: the MASTER knob's top, Q12 */
 /* the MASTER pot (ADC 0..1023, smoothed in main.c) to its level, square law: 0 .. 4088 (Q12) */
 static inline uint32_t master_of_pot(uint32_t k10) { return (k10 * k10) >> 8; }
-static __attribute__((noinline)) void usb_fixed_dac(int32_t *out, uint32_t n)   /* audio ISR, after uac_tap */
-{
+static __attribute__((noinline)) void usb_fixed_dac(int32_t *out, uint32_t n, int32_t m)   /* audio ISR, after uac_tap: */
+{                                                   /* the DAC's level m (Q12): MASTER, DIRECT or both */
     uint32_t i;
-    int32_t m = (int32_t)song.master_q12;
     for (i = 0; i < 2u * n; i++)
         out[i] = (out[i] * m) >> 12;                /* (|out| <= 32767 after the soft clip: fits) */
 }
