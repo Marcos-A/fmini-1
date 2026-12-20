@@ -1097,7 +1097,7 @@ pitch from velocity 111 up (`tests/fmini_filter_test.c`, 3a: 0.0 cents from velo
 Felucca's other engines (`voice.c`). A patch played with velocities above 110 sounds darker than on 1.7.2 and older, as it was
 made to; the 100 factory goldens moved for that reason (`regress.c` plays a note at 120).
 
-**KNOB CC OUT (MIDI SETTINGS, FM-1):** INFO/config byte 29 after the list's index: 0xA0 | the channel (0 OFF, the default, 1..16). Anything else, an erased byte (0xFF) or a zero included, reads OFF. On, K1..K4 send CC 102..105 on that channel over USB MIDI (firmware/src/knob_cc_out.c).
+**KNOB CC OUT (MIDI SETTINGS, FM-1):** INFO/config byte 29 after the list's index: 0xA0 | the channel (0 OFF, the default, 1..16). Anything else, an erased byte (0xFF) or a zero included, reads OFF. On, K1..K4 send CC 102..105 on that channel over USB MIDI (firmware/src/knob_cc_out.c). **KNOB CC MODE:** config byte 30 after the list's index: 0x50 | bit k set for knob k+1 in BUTTON (each detent a press, 127 then 0, on CC 102..105 turning right, 106..109 turning left); anything else, an erased byte included, reads all SMOOTH, the default.
 
 **2.6.3 (NOTE PRIORITY default):** the GLOBAL's NOTE PRIORITY (INFO/config byte 20 + the list's index) now defaults to LAST: a factory reset and an erased byte (0xFF) read as LAST (0), where they read LOW (1) before. A device that already saved a value keeps it.
 

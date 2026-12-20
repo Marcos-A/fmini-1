@@ -1058,7 +1058,9 @@ int main(int argc, char **argv)
         fa_gl = 4; fa_gl_row = 2; fturn(EN_SELECT, 1);
         if (fa_gl_row != 3) { printf("KNOB CC OUT follows MIDI CC\n"); return 1; }
         fturn(EN_SELECT, 1);
-        if (fa_gl_row != 4) { printf("MIDI TEMPO SYNC follows KNOB CC OUT\n"); return 1; }
+        if (fa_gl_row != FA_MS_KMODE || FA_MS_KMODE != 4u) { printf("KNOB CC MODE follows KNOB CC OUT\n"); return 1; }
+        fturn(EN_SELECT, 1);
+        if (fa_gl_row != FA_MS_CLK) { printf("MIDI CLOCK follows KNOB CC MODE\n"); return 1; }
         /* KNOB CC OUT (row 3): OFF by default (the knobs send nothing); CH 1..16: K1..K4 CC 102..105, each a value 0..127
          * from 64, 1 a detent, a fast turn (n detents in a frame) n * n; SELECT, ALGORITHM, PRESETS send nothing; the CCs
          * leave by the audio ISR (kcc_block) on USB MIDI; kept with the settings */
@@ -1104,6 +1106,67 @@ int main(int argc, char **argv)
             *fa_cfg_byte(29u + FA_NCC) = 0x00;
             fa_cfg_load();
             if (kcc_ch != 0) { printf("KNOB CC OUT: a zero byte reads OFF\n"); return 1; }
+            for (i = 0; i < KCC_N; i++) kcc_v[i] = 64;
+            /* KNOB CC MODE (MIDI SETTINGS row 4, fa_gl 10): each knob SMOOTH (the default) or BUTTON; a BUTTON knob sends
+             * a press a detent, 127 then 0, on CC 102..105 turning right and CC 106..109 turning left, at most 4 a frame;
+             * SMOOTH knobs keep their values; kept with the settings (0x50 | the knobs' bits), anything else: SMOOTH */
+            kcc_ch = 3;
+            if (kcc_btn) { printf("KNOB CC MODE: a BUTTON at start\n"); return 1; }
+            fa_gl = 4; fa_gl_row = FA_MS_KMODE;
+            fturn(EN_ALGO, 1);
+            if (fa_gl != 10 || fa_gl_row != 0) { printf("KNOB CC MODE opens on KNOB 1 (%u %u)\n", (unsigned)fa_gl, (unsigned)fa_gl_row); return 1; }
+            fturn(EN_SELECT, 1);                          /* KNOB 2 */
+            sig = fa_signature(); fa_cfg_dirty = 0;
+            fturn(EN_ALGO, 1);
+            if (kcc_btn != 2u || !fa_cfg_dirty) { printf("KNOB CC MODE: KNOB 2 BUTTON (%u)\n", (unsigned)kcc_btn); return 1; }
+            if (fa_signature() == sig) { printf("KNOB CC MODE redraws\n"); return 1; }
+            fturn(EN_ALGO, 1);
+            if (kcc_btn != 2u) { printf("KNOB CC MODE: BUTTON stays BUTTON\n"); return 1; }
+            fturn(EN_SELECT, 1); fturn(EN_SELECT, 1); fturn(EN_ALGO, 1);   /* KNOB 4 BUTTON */
+            fframes(4000); ui.force = 1; fa_draw(); dump(dir, 47);
+            fturn(EN_SELECT, 1);
+            if (fa_gl_row != 0) { printf("KNOB CC MODE rows wrap\n"); return 1; }
+            fturn(EN_ALGO, -1);
+            if (kcc_btn != 0x0Au) { printf("KNOB CC MODE: KNOB 1 stays SMOOTH (%u)\n", (unsigned)kcc_btn); return 1; }
+            kcc_block();
+            fa_gl = 0; m0 = mo_w;
+            fturn(EN_K2, 1); kcc_block();                 /* a click right: CC 103, 127 then 0 */
+            if (mo_w - m0 != 2 || midi_out_q[m0 % MQ] != (0x0Bu | 0xB2u << 8 | 103u << 16 | 127u << 24) ||
+                midi_out_q[(m0 + 1) % MQ] != (0x0Bu | 0xB2u << 8 | 103u << 16)) { printf("KNOB CC MODE: a press right (%u)\n", (unsigned)(mo_w - m0)); return 1; }
+            m0 = mo_w;
+            fturn(EN_K4, -1); kcc_block();                /* a click left: CC 109 (105 + 4) */
+            if (mo_w - m0 != 2 || midi_out_q[m0 % MQ] != (0x0Bu | 0xB2u << 8 | 109u << 16 | 127u << 24) ||
+                midi_out_q[(m0 + 1) % MQ] != (0x0Bu | 0xB2u << 8 | 109u << 16)) { printf("KNOB CC MODE: a press left\n"); return 1; }
+            m0 = mo_w;
+            fturn(EN_K2, -3); kcc_block();                /* fast: 3 presses */
+            if (mo_w - m0 != 6 || midi_out_q[(m0 + 4) % MQ] != (0x0Bu | 0xB2u << 8 | 107u << 16 | 127u << 24)) { printf("KNOB CC MODE: a fast turn presses 3 times (%u)\n", (unsigned)(mo_w - m0)); return 1; }
+            m0 = mo_w;
+            fturn(EN_K2, 9); kcc_block();                 /* very fast: 4 presses at most */
+            if (mo_w - m0 != 8) { printf("KNOB CC MODE: 4 presses a frame at most (%u)\n", (unsigned)(mo_w - m0)); return 1; }
+            if (kcc_v[1] != 64 || kcc_v[3] != 64) { printf("KNOB CC MODE: a BUTTON moves no value\n"); return 1; }
+            m0 = mo_w;
+            fturn(EN_K1, 1); kcc_block();                 /* KNOB 1 still SMOOTH */
+            if (mo_w - m0 != 1 || midi_out_q[m0 % MQ] != (0x0Bu | 0xB2u << 8 | 102u << 16 | 65u << 24)) { printf("KNOB CC MODE: SMOOTH beside BUTTON\n"); return 1; }
+            for (i = 0; i < 20; i++) fturn(EN_K2, 1);     /* the queue full: whole presses only */
+            if (kcc_w - kcc_r != KCC_Q || (kcc_q[(kcc_w - 1u) % KCC_Q] >> 24) != 0u) { printf("KNOB CC MODE: a full queue keeps whole presses (%u)\n", (unsigned)(kcc_w - kcc_r)); return 1; }
+            kcc_block();
+            kcc_ch = 0; m0 = mo_w;
+            fturn(EN_K2, 1); kcc_block();
+            if (mo_w != m0) { printf("KNOB CC MODE: OFF sends no press\n"); return 1; }
+            kcc_ch = 3;
+            fa_gl = 10; fa_gl_row = 3;
+            fpress(B_GLO);
+            if (fa_gl != 4 || fa_gl_row != FA_MS_KMODE) { printf("KNOB CC MODE: GLO goes back to its row (%u %u)\n", (unsigned)fa_gl, (unsigned)fa_gl_row); return 1; }
+            fa_cfg_dirty = 1; fa_cfg_save();
+            kcc_btn = 0;
+            fa_cfg_load();
+            if (kcc_btn != 0x0Au) { printf("KNOB CC MODE kept with the settings (%u)\n", (unsigned)kcc_btn); return 1; }
+            *fa_cfg_byte(30u + FA_NCC) = 0xFF;            /* erased, or settings from before: SMOOTH */
+            fa_cfg_load();
+            if (kcc_btn != 0) { printf("KNOB CC MODE: an erased byte reads SMOOTH\n"); return 1; }
+            kcc_btn = 0x0Au; fa_cfg_defaults();
+            if (kcc_btn != 0) { printf("KNOB CC MODE: the defaults are SMOOTH\n"); return 1; }
+            kcc_ch = 0;
             for (i = 0; i < KCC_N; i++) kcc_v[i] = 64;
             usb.config = 0;
             fa_gl = 4; fa_gl_row = FA_MS_CLK;
