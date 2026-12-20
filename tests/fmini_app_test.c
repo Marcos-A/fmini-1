@@ -827,7 +827,7 @@ int main(int argc, char **argv)
         fturn(EN_ALGO, -1); fturn(EN_ALGO, -1); fturn(EN_ALGO, -1);
         if (fm_midi_src != 0) { printf("src min\n"); return 1; }
         fturn(EN_SELECT, -1);
-        if (fa_gl_row != 4) { printf("rows wrap\n"); return 1; }
+        if (fa_gl_row != FA_MS_N - 1u) { printf("rows wrap\n"); return 1; }
         /* FX: SELECT goes through its four knobs and on to the next page (the EDIT slots 4..7 are not on the face) */
         fa_gl = 0; fa_page = 6; fmg_cur[6] = 3; fturn(EN_SELECT, 1);
         if (fa_page != 0) { printf("FX select leaves at the fourth knob (%u)\n", (unsigned)fa_page); return 1; }
@@ -1019,8 +1019,8 @@ int main(int argc, char **argv)
             }
             if (glo_note_prio != 1) { printf("NOTE PRIORITY wraps to LOW (%u)\n", (unsigned)glo_note_prio); return 1; }
         }
-        fa_gl = 4; fa_gl_row = 4;
-        /* MIDI MONITOR (row 4): the last messages in, newest first; ALGORITHM or any key goes back to MIDI SETTINGS */
+        fa_gl = 4; fa_gl_row = FA_MS_MON;
+        /* MIDI MONITOR (row 5): the last messages in, newest first; ALGORITHM or any key goes back to MIDI SETTINGS */
         {   uint32_t before = midi_mon_total(), src = 0, pkt;
             fturn(EN_ALGO, 1);
             if (fa_gl != 5) { printf("monitor opens (%d)\n", fa_gl); return 1; }
@@ -1110,10 +1110,61 @@ int main(int argc, char **argv)
         fturn(EN_ALGO, 1);
         if (fa_gl != 2) { printf("MIDI CC opens\n"); return 1; }
         fa_gl = 4; fa_gl_row = 2; fturn(EN_SELECT, 1);
-        if (fa_gl_row != 3) { printf("MIDI TEMPO SYNC follows MIDI CC\n"); return 1; }
+        if (fa_gl_row != 3) { printf("KNOB CC OUT follows MIDI CC\n"); return 1; }
+        fturn(EN_SELECT, 1);
+        if (fa_gl_row != 4) { printf("MIDI TEMPO SYNC follows KNOB CC OUT\n"); return 1; }
+        /* KNOB CC OUT (row 3): OFF by default (the knobs send nothing); CH 1..16: K1..K4 CC 102..105, each a value 0..127
+         * from 64, 1 a detent, a fast turn (n detents in a frame) n * n; SELECT, ALGORITHM, PRESETS send nothing; the CCs
+         * leave by the audio ISR (kcc_block) on USB MIDI; kept with the settings */
+        {   uint32_t m0, i, sig;
+            usb.config = 1;
+            if (kcc_ch) { printf("KNOB CC OUT on at start\n"); return 1; }
+            fa_gl = 0; m0 = mo_w;
+            fturn(EN_K1, 1); kcc_block();
+            if (mo_w != m0) { printf("KNOB CC OUT OFF: a knob sent something\n"); return 1; }
+            fa_gl = 4; fa_gl_row = FA_MS_KCC;
+            sig = fa_signature();
+            fturn(EN_ALGO, 1);
+            if (kcc_ch != 1 || !fa_cfg_dirty) { printf("KNOB CC OUT CH 1 (%u)\n", (unsigned)kcc_ch); return 1; }
+            if (fa_signature() == sig) { printf("KNOB CC OUT redraws\n"); return 1; }
+            ui.force = 1; fa_draw(); dump(dir, 46);
+            fturn(EN_ALGO, -1); fturn(EN_ALGO, -1);
+            if (kcc_ch != 0) { printf("KNOB CC OUT stops at OFF\n"); return 1; }
+            for (i = 0; i < 20; i++) fturn(EN_ALGO, 1);
+            if (kcc_ch != 16) { printf("KNOB CC OUT stops at 16\n"); return 1; }
+            kcc_block();
+            if (mo_w != m0) { printf("KNOB CC OUT: setting it with ALGORITHM sent CCs (%u)\n", (unsigned)(mo_w - m0)); return 1; }
+            kcc_ch = 3;                                   /* channel 3: status 0xB2 */
+            for (i = 0; i < KCC_N; i++) kcc_v[i] = 64;
+            fa_gl = 0; m0 = mo_w;
+            fturn(EN_K1, 1); fturn(EN_SELECT, 1); fturn(EN_K4, -1); fturn(EN_ALGO, 1); fturn(EN_PRESET, 1); kcc_block();
+            if (mo_w - m0 != 2 || midi_out_q[m0 % MQ] != (0x0Bu | 0xB2u << 8 | 102u << 16 | 65u << 24) ||
+                midi_out_q[(m0 + 1) % MQ] != (0x0Bu | 0xB2u << 8 | 105u << 16 | 63u << 24)) { printf("KNOB CC OUT: K1, K4 (%u: %08x %08x)\n", (unsigned)(mo_w - m0), (unsigned)midi_out_q[m0 % MQ], (unsigned)midi_out_q[(m0 + 1) % MQ]); return 1; }
+            m0 = mo_w;
+            fturn(EN_K2, 3); kcc_block();                 /* fast: 3 detents in a frame, + 9 */
+            if (mo_w - m0 != 1 || midi_out_q[m0 % MQ] != (0x0Bu | 0xB2u << 8 | 103u << 16 | 73u << 24)) { printf("KNOB CC OUT: a fast turn\n"); return 1; }
+            for (i = 0; i < 40; i++) fturn(EN_K3, 4);
+            kcc_block();
+            m0 = mo_w;
+            fturn(EN_K3, 1); kcc_block();
+            if (kcc_v[2] != 127 || mo_w != m0) { printf("KNOB CC OUT: 127 is the top, nothing more sent\n"); return 1; }
+            fa_cfg_dirty = 1; fa_cfg_save();
+            kcc_ch = 0;
+            fa_cfg_load();
+            if (kcc_ch != 3) { printf("KNOB CC OUT kept with the settings (%u)\n", (unsigned)kcc_ch); return 1; }
+            *fa_cfg_byte(29u + FA_NCC) = 0xFF;            /* erased, or settings from before: OFF */
+            fa_cfg_load();
+            if (kcc_ch != 0) { printf("KNOB CC OUT: an erased byte reads OFF\n"); return 1; }
+            *fa_cfg_byte(29u + FA_NCC) = 0x00;
+            fa_cfg_load();
+            if (kcc_ch != 0) { printf("KNOB CC OUT: a zero byte reads OFF\n"); return 1; }
+            for (i = 0; i < KCC_N; i++) kcc_v[i] = 64;
+            usb.config = 0;
+            fa_gl = 4; fa_gl_row = FA_MS_CLK;
+        }
         /* MIDI CLOCK: OFF by default; ALGORITHM cycles OFF, USB, TRS (the global CLK); the setting is kept in the settings record */
         if (fa_clk) { printf("clock on at start\n"); return 1; }
-        fa_gl = 4; fa_gl_row = 3;
+        fa_gl = 4; fa_gl_row = FA_MS_CLK;
         fturn(EN_ALGO, 1);
         if (fa_clk != 1 || song.g[G_CLOCK] != 1) { printf("clock USB (%d)\n", song.g[G_CLOCK]); return 1; }
         fturn(EN_ALGO, 1);

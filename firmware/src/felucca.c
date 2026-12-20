@@ -109,6 +109,9 @@
 #include "smk_midi_out.c"        /* SMK-37: MIDI OUT on the TRS jack, the MIDI OUT / MIDI OUT CH settings */
 #endif
 #include "usb.c"
+#if !BOARD_SMK37
+#include "knob_cc_out.c"         /* FM-1: KNOB CC OUT, the encoders as CCs over USB MIDI */
+#endif
 #if FELUCCA_UART
 #include "midi_uart.c"
 #endif

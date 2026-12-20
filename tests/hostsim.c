@@ -49,6 +49,9 @@ __attribute__((constructor)) static void hostsim_fmini_presets(void) { fb_names_
 #include "../firmware/src/fx.c"
 static void fm1_delay_ms(uint32_t ms) { (void)ms; }
 #include "../firmware/src/usb.c"
+#if !BOARD_SMK37
+#include "../firmware/src/knob_cc_out.c"         /* FM-1: KNOB CC OUT (panel.c, seq.c) */
+#endif
 #include "../firmware/src/midi_uart.c"                /* TRS MIDI IN: its parser (um_byte) feeds midi_in_q */
 #include "../firmware/src/song_chain.c"
 #include "../firmware/src/seq.c"
