@@ -894,6 +894,8 @@ static void keyboard_block(void)
     uint32_t lay, fx, mute;
 #if BOARD_SMK37
     ext_keys_block();
+#elif defined(FM1_KNOB_CC)
+    kcc_block();                                 /* FM-1: KNOB CC OUT's CCs (knob_cc_out.c) */
 #endif
     ch = cur ^ kb_prev;                          /* keys also sound while entering steps */
     if (perf_remap)

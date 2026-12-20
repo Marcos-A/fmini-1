@@ -1066,7 +1066,8 @@ static uint8_t fa_gl;                                     /* 0 closed, 1 the lis
 #endif
 static uint8_t fa_gl_row;                                 /* GLOBAL (fa_gl 1): 0 MIDI SETTINGS, 1 TUNING, 2 TRANSPOSE, 3 NOTE PRIORITY,
                                                            * 4 FACTORY RESET (fa_gl 8: its question), 5 SUPPORT, 6 ABOUT;
-                                                           * MIDI SETTINGS (fa_gl 4): 0 MIDI IN, 1 CHANNEL, 2 MIDI CC, 3 CLOCK;
+                                                           * MIDI SETTINGS (fa_gl 4): 0 MIDI IN, 1 CHANNEL, 2 MIDI CC, 3 KNOB CC OUT, 4 CLOCK,
+                                                           * 5 MONITOR;
                                                            * on the SMK-37 (FA_MS_*): 0 MIDI OUT, 1 MIDI OUT CH, 2 MIDI IN CH, 3 MIDI IN CC,
                                                            * 4 MIDI CLOCK, 5 MIDI IN MONITOR (MIDI IN is always USB: its TRS jack is an OUT) */
 static uint16_t fa_tune_hz = 440;                         /* TUNING: the reference A, 410 .. 470 Hz (the global glo_tune_c) */
@@ -1083,10 +1084,11 @@ static const char *const FA_CLK[3] = {"OFF", "USB", "TRS"};
 static const char *const FA_OUT[3] = {"ALL", "USB", "TRS"};   /* MIDI OUT: smk_midi_out.c smk_out_mode */
 #else
 #define FA_NCLK 3u
-#define FA_MS_N 5u
+#define FA_MS_N 6u
 #define FA_MS_CC 2u
-#define FA_MS_CLK 3u
-#define FA_MS_MON 4u
+#define FA_MS_KCC 3u                                      /* KNOB CC OUT (knob_cc_out.c) */
+#define FA_MS_CLK 4u
+#define FA_MS_MON 5u
 #endif
 static uint8_t fa_cc_i;                                   /* the control highlighted in MIDI CC */
 static uint8_t fa_cc[FA_NCC];                             /* its CC, 0 = none */
@@ -1130,6 +1132,9 @@ static void fa_cfg_defaults(void)                         /* GLOBAL's settings a
     glo_tune_c = 0;
     glo_transpose = 0;
     memcpy(fa_cc, FA_CC0, sizeof fa_cc);
+#if !BOARD_SMK37
+    kcc_ch = 0;                                           /* KNOB CC OUT: OFF */
+#endif
 }
 static void fa_cfg_load(void)
 {
@@ -1166,6 +1171,11 @@ static void fa_cfg_load(void)
             glo_transpose = tr <= 24u ? (int32_t)tr - 12 : 0;
             glo_tune_c = FA_TUNE_C[fa_tune_hz - 410u];
         }
+#if !BOARD_SMK37
+        {   uint32_t kb = *fa_cfg_byte(29u + FA_NCC);   /* KNOB CC OUT: 0xA0 | 0 OFF, 1..16 the channel; anything else (erased): OFF */
+            kcc_ch = (uint8_t)((kb & 0xE0u) == 0xA0u && (kb & 0x1Fu) <= 16u ? kb & 0x1Fu : 0u);
+        }
+#endif
         /* (the FX settings are not read back: each factory patch carries its own, a saved one and the autosave theirs) */
         fm_bt = 0;
         for (i = 0; i < FA_NCC; i++) {
@@ -1194,6 +1204,9 @@ static void fa_cfg_save(void)
     *fa_cfg_byte(19u + FA_NCC) = (uint8_t)(glo_transpose + 12);
     *fa_cfg_byte(20u + FA_NCC) = glo_note_prio;
     *fa_cfg_byte(17u + FA_NCC) = (uint8_t)(0xC0u | fa_clk);
+#if !BOARD_SMK37
+    *fa_cfg_byte(29u + FA_NCC) = (uint8_t)(0xA0u | kcc_ch);   /* KNOB CC OUT */
+#endif
 #if BOARD_SMK37
     *fa_cfg_byte(21u + FA_NCC) = (uint8_t)(0x80u | smk_out_mode);
     *fa_cfg_byte(22u + FA_NCC) = smk_out_ch;
@@ -1626,8 +1639,14 @@ static void fa_gl_dialog(void)
             str_cpy(b, "ALL", 4);
         fa_line(79, "MIDI CHANNEL", b, fa_gl_row == 1u);
         fa_line(96, "MIDI CC", ">", fa_gl_row == 2u);
-        fa_line(113, "MIDI CLOCK", FA_CLK[fa_clk], fa_gl_row == 3u);
-        fa_line(130, "MIDI MONITOR", ">", fa_gl_row == 4u);
+        if (kcc_ch) {
+            str_cpy(b, "CH ", 4);
+            fmt_int(b + 3, kcc_ch);
+        } else
+            str_cpy(b, "OFF", 4);
+        fa_line(113, "KNOB CC OUT", b, fa_gl_row == FA_MS_KCC);
+        fa_line(130, "MIDI CLOCK", FA_CLK[fa_clk], fa_gl_row == FA_MS_CLK);
+        fa_line(147, "MIDI MONITOR", ">", fa_gl_row == FA_MS_MON);
 #endif
         fa_ctext(120, 199, &AF_S, FA_SEL "  " FA_ALG "  " FA_GLO "=BACK", FA_MU);
     } else {                                              /* MIDI CC: a window of six lines on the list, a scroll bar */
@@ -1922,6 +1941,9 @@ static uint32_t fa_signature(void)
     for (i = 0; i < FA_NCC; i++)
         h = (h ^ fa_cc[i]) * 16777619u;
     h = (h ^ fa_tp ^ (uint32_t)fa_clk << 1) * 16777619u;
+#if !BOARD_SMK37
+    h = (h ^ kcc_ch) * 16777619u;                         /* KNOB CC OUT */
+#endif
 #if BOARD_SMK37
     h = (h ^ smk_out_mode ^ (uint32_t)smk_out_ch << 2) * 16777619u;   /* MIDI OUT, MIDI OUT CH */
 #endif
@@ -2994,6 +3016,12 @@ static void fa_input(void)
                 } else if (fa_gl_row == 1u) {
                     fm_midi_ch = (uint8_t)clamp((int32_t)fm_midi_ch + (s > 0 ? 1 : -1), 0, 16);
                     panic_req |= 1u;
+                    fa_cfg_dirty = 1;
+                } else
+#endif
+#if !BOARD_SMK37
+                if (fa_gl_row == FA_MS_KCC) {               /* KNOB CC OUT: OFF, CH 1..16 */
+                    kcc_ch = (uint8_t)clamp((int32_t)kcc_ch + (s > 0 ? 1 : -1), 0, 16);
                     fa_cfg_dirty = 1;
                 } else
 #endif

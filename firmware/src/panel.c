@@ -9,6 +9,9 @@
 enum { B_FX, B_SCL, B_ENV, B_LFO, B_EDIT, B_GLO, B_HOME, B_SAVE, B_ARP, B_SEQ, B_PLAY, B_REC,
        B_OCTDN, B_OCTUP, NB };
 enum { EN_SELECT, EN_ALGO, EN_PRESET, EN_K1, EN_K2, EN_K3, EN_K4, NE };
+#ifdef FM1_KNOB_CC
+typedef char kcc_role_k1[EN_K1 == KCC_ROLE0 && EN_K4 == KCC_ROLE0 + KCC_N - 1u ? 1 : -1];   /* (knob_cc_out.c) */
+#endif
 #if BOARD_SMK37                         /* HARDWARE CALIBRATION asks for them by the SMK-37's printed names */
 static const char *const B_NAME[NB] = {"FX", "SCALE", "CHORD", "NOTE REPEAT", "PARA", "GLOBE", "PATCH", "BT",
                                         "ARP", "SEQ", "SEQ PLAY", "SEQ REC", "OCTAVE-", "OCTAVE+"};
@@ -96,6 +99,8 @@ static int32_t panel_enc(uint32_t role)
         panel_moved = 1;
 #if BOARD_SMK37 && FELUCCA_FMINI_ONLY
     smk_out_knob(panel.enc[role], s);              /* the knob's own CC on MIDI OUT (smk_midi_out.c) */
+#elif FELUCCA_FMINI_ONLY && defined(FM1_KNOB_CC)
+    kcc_turn(role, s);                             /* FM-1: KNOB CC OUT (knob_cc_out.c) */
 #endif
     return s;
 }
