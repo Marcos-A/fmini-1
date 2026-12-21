@@ -71,6 +71,9 @@ Your choice is remembered, also after a restart, and also applies to the arpeggi
 
 ### Good to know
 
+- **Chords need a POLY preset.** Like the original Minimoog, many presets are **MONO**: they play one note at a time, so
+  a held chord sounds as a single note. To hold chords, press **EDIT** twice to open PRESET SETTINGS and set **MODE** to
+  **POLY**. Save the preset to keep it that way.
 - **Don't tap ARP while a drone is playing.** A tap turns the arpeggiator on, and that ends the drone (the held notes
   become the arpeggiator's job). To leave a pop-up, use **HOME**.
 - **Loading another preset ends the drone**, because each preset starts with HOLD off.
