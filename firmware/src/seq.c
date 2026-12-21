@@ -175,19 +175,61 @@ static uint32_t kb_map(const track_t *t, uint32_t k)
 
 #include "chord.c"
 
+/* ----------------------------------------------------------- latch --- */
+/* HOLD without the arpeggiator (Discussion #44): with P_AHOLD on and P_AMODE off, a note whose key (or MIDI note) is let
+ * go keeps sounding, for drones. hold_add (the ARP pop-up's HOLD line, fmini_app.c) says what the next notes do, for the
+ * latch and for the arpeggiator's HOLD alike: 0 REPLACE, the first key down after all were up lets go of what was held
+ * (the arpeggiator's HOLD as it always was); 1 ADD, every note joins the held ones, and a held note's key pressed again
+ * lets go of that note alone. HOLD off (or the arpeggiator on) lets go of everything held. */
+uint8_t hold_add;
+/* (the bitmaps in .pool, zeroed at boot: the SMK-37's .data + .bss keeps its 4 KB of headroom) */
+static uint8_t lt_pend[NTRK][16] __attribute__((section(".pool")));   /* the notes held by the latch: key up, still sounding */
+static uint8_t lt_out[NTRK][16] __attribute__((section(".pool")));    /* .. those whose MIDI OUT note-off waits for the latch too */
+static uint8_t lt_kill[NTRK][16] __attribute__((section(".pool")));   /* ADD: a held note's key down again ended it; its key-up is no latch */
+static uint8_t lt_phys[NTRK];                       /* notes down now (input_on minus input_off): REPLACE's "all keys up" */
+static uint8_t lt_was[NTRK];                        /* latch_on as the last block saw it */
+static uint32_t lt_get(const uint8_t *m, uint32_t x) { return (m[x >> 3] >> (x & 7u)) & 1u; }
+static void lt_set(uint8_t *m, uint32_t x) { m[x >> 3] |= (uint8_t)(1u << (x & 7u)); }
+static void lt_clr(uint8_t *m, uint32_t x) { m[x >> 3] &= (uint8_t)~(1u << (x & 7u)); }
+static int latch_on(const track_t *t) { return t->p[P_AHOLD] && !t->p[P_AMODE]; }
+static void lt_forget(uint32_t i)                   /* (its notes ended otherwise: trk_all_off) */
+{
+    memset(lt_pend[i], 0, 16);
+    memset(lt_out[i], 0, 16);
+    memset(lt_kill[i], 0, 16);
+    lt_phys[i] = 0;
+}
+
 /* ------------------------------------------------------------- arp --- */
+static void arp_drop(track_t *t, uint32_t note)     /* note leaves the held ones */
+{
+    uint32_t i, k = 0;
+    uint8_t *hk = held_key[trk_index(t)];
+    int8_t *dt = held_dt[trk_index(t)];
+    for (i = 0; i < t->nheld; i++)
+        if (t->held[i] != note) {
+            hk[k] = hk[i];
+            dt[k] = dt[i];
+            t->held[k++] = t->held[i];
+        }
+    t->nheld = (uint8_t)k;
+}
+
 static void arp_add(track_t *t, uint32_t note)
 {
     uint32_t i, k = in_key - 1u, hold_replace = 0u;
-    if (t->p[P_AHOLD] && t->arp_phys == 0u) {
+    if (t->p[P_AHOLD] && t->arp_phys == 0u && !hold_add) {
         hold_replace = t->nheld != 0u;
         if (hold_replace)
             t->nheld = 0;                           /* a running latched chord is replaced */
     }
     t->arp_phys++;                                  /* every key-down: arp_remove counts every key-up */
     for (i = 0; i < t->nheld; i++)
-        if (t->held[i] == note)
+        if (t->held[i] == note) {
+            if (t->p[P_AHOLD] && hold_add)
+                arp_drop(t, note);                  /* HOLD ADD: a held note pressed again leaves the arpeggio */
             return;                                 /* repeated note-on: not a new note */
+        }
     if (t->nheld < 16u) {
         /* #191: a key the track's scale keyboard maps (not the DRUM grid, not an engine's own map) is kept as that
          * key, so TRN, ROOT, SCALE and QNT reach the notes the arp holds (arp_list); the octave stays the one it was
@@ -206,20 +248,11 @@ static void arp_add(track_t *t, uint32_t note)
 
 static void arp_remove(track_t *t, uint32_t note)
 {
-    uint32_t i, k = 0;
-    uint8_t *hk = held_key[trk_index(t)];
-    int8_t *dt = held_dt[trk_index(t)];
     if (t->arp_phys)
         t->arp_phys--;
     if (t->p[P_AHOLD])
         return;
-    for (i = 0; i < t->nheld; i++)
-        if (t->held[i] != note) {
-            hk[k] = hk[i];
-            dt[k] = dt[i];
-            t->held[k++] = t->held[i];
-        }
-    t->nheld = (uint8_t)k;
+    arp_drop(t, note);
 }
 
 #define ND_NONE 0u                      /* track_t nd_late / nd_early: nothing latched (seq_tick; else its seq_pos + 1) */
@@ -242,6 +275,7 @@ enum { AM_OFF, AM_UP, AM_DN, AM_UPDN, AM_RND, AM_ORD, AM_REPEAT, AM_DNUP, AM_UP8
 static void arp_forget(track_t *t)               /* (its notes ended otherwise: trk_all_off) */
 {
     t->arp_note = t->arp_ch[0] = t->arp_ch[1] = t->arp_ch[2] = 0;
+    lt_forget(trk_index(t));                      /* (and the latch's: every caller is a panic or a reset) */
 }
 
 /* CHORD's notes. Not inlined: they run once an arp step, and kept out of the audio ISR's loop over the tracks
@@ -631,9 +665,55 @@ static __attribute__((noinline)) void cin_keep(track_t *t, uint32_t note, uint32
 static void fa_seq_note(track_t *t, uint32_t note);      /* fmini_app.c: the SEQ pop-up's step recording */
 #endif
 static void sus_clr(uint32_t i, uint32_t x);      /* (the sustain pedal, below) */
-static void input_on(track_t *t, uint32_t note, uint32_t vel)
+static int midi_note_held(const track_t *t, uint32_t note);
+static int midi_local_held(const track_t *t, uint32_t note);
+
+/* the latch lets go of every note it holds on track t (HOLD off, the arpeggiator on, REPLACE's next chord), but those a
+ * key or a MIDI note holds again; MIDI OUT gets the note-offs it waited for. noinline: out of the audio ISR's loop */
+static __attribute__((noinline)) void lt_release(track_t *t)
 {
-    sus_clr(trk_index(t), note);                    /* a key down again: the note is struck, not kept */
+    uint32_t i = trk_index(t), b, x;
+    for (b = 0; b < 16u; b++) {
+        if (!lt_pend[i][b])
+            continue;
+        for (x = b * 8u; x < b * 8u + 8u; x++) {
+            if (!lt_get(lt_pend[i], x))
+                continue;
+            lt_clr(lt_pend[i], x);
+            if (lt_get(lt_out[i], x)) {
+                lt_clr(lt_out[i], x);
+                midi_out_event(0x08u | (0x80u | trk_midi_ch(i)) << 8 | x << 16);
+            }
+            if (!midi_note_held(t, x) && !midi_local_held(t, x)) {
+                rec_release(t, x);
+                trk_note_off(t, x);
+            }
+        }
+    }
+}
+
+/* a note down on track t. 0: it was not played, HOLD ADD let go of the held note instead (key_on: MIDI OUT a note-off) */
+static int input_on(track_t *t, uint32_t note, uint32_t vel)
+{
+    uint32_t li = trk_index(t);
+    sus_clr(li, note);                              /* a key down again: the note is struck, not kept */
+    if (latch_on(t)) {
+        if (hold_add && lt_get(lt_pend[li], note)) {    /* ADD: a held note's key again lets go of it */
+            lt_clr(lt_pend[li], note);
+            lt_clr(lt_out[li], note);
+            lt_set(lt_kill[li], note);
+            rec_release(t, note);
+            trk_note_off(t, note);
+            return 0;
+        }
+        if (!hold_add && !lt_phys[li])
+            lt_release(t);                          /* REPLACE: the first key after all were up: a new chord */
+    }
+    lt_clr(lt_pend[li], note);                      /* (a held note struck again: its key holds it now) */
+    lt_clr(lt_out[li], note);
+    lt_clr(lt_kill[li], note);
+    if (lt_phys[li] < 255u)
+        lt_phys[li]++;
 #if FELUCCA_FMINI_ONLY
     fa_seq_note(t, note);
 #endif
@@ -646,14 +726,25 @@ static void input_on(track_t *t, uint32_t note, uint32_t vel)
         arp_add(t, note);
     else
         trk_note_on(t, note, vel);
+    return 1;
 }
 
-static int midi_note_held(const track_t *t, uint32_t note);
-static int midi_local_held(const track_t *t, uint32_t note);
 static void input_off(track_t *t, uint32_t note)
 {
+    uint32_t li = trk_index(t);
     if (midi_note_held(t, note))
         return;
+    if (lt_get(lt_kill[li], note)) {                /* HOLD ADD let go of it at its key-down: nothing more */
+        lt_clr(lt_kill[li], note);
+        return;
+    }
+    if (lt_phys[li])
+        lt_phys[li]--;
+    if (latch_on(t)) {                              /* HOLD, the arpeggiator off: it keeps sounding (lt_release) */
+        lt_set(lt_pend[li], note);
+        arp_remove(t, note);
+        return;
+    }
     if (cin_left) {                                 /* a kept note let go before step 1: recorded, then let go */
         uint32_t i = trk_index(t), k;
         for (k = 0; k < cin_n[i]; k++)
@@ -732,6 +823,17 @@ static uint32_t key_vel(uint32_t k)
 #define key_vel(k) ((uint32_t)kb_vel)               /* the FM-1's keys: SELECT VEL */
 #endif
 
+/* a key's note x on track t was let go (input_off): MIDI OUT's note-off, unless the latch holds the note (lt_release
+ * sends it then) */
+static void out_off(track_t *t, uint32_t x)
+{
+    uint32_t i = trk_index(t);
+    if (lt_get(lt_pend[i], x))
+        lt_set(lt_out[i], x);
+    else
+        midi_out_event(0x08u | (0x80u | trk_midi_ch(i)) << 8 | x << 16);
+}
+
 /* SUSTAIN PEDAL (SMK-37, the foot switch on the pedal jack; GLOBAL > PEDAL POLARITY): while it is down, a key's note-offs
  * (the track's and MIDI OUT's) wait; they happen when it comes up. Only the physical pedal: the MIDI sustain (CC64) is
  * midi_control's. sus_rev: 0 NORMAL (normally open: pressed when the input reads low), 1 REVERSE (normally closed). */
@@ -749,7 +851,7 @@ static void sus_release(void)                        /* the pedal is up: the not
                 sus_clr(i, x);
                 if (!midi_local_held(&trk[i], x)) {
                     input_off(&trk[i], x);
-                    midi_out_event(0x08u | (0x80u | trk_midi_ch(i)) << 8 | x << 16);
+                    out_off(&trk[i], x);
                 }
             }
 }
@@ -792,8 +894,10 @@ static void key_on(uint32_t k, track_t *t)
         uint32_t x = kb_chord[k][i];
         if (midi_local_held(t, x))
             continue;
-        input_on(t, x, vel);
-        midi_out_event(0x09u | (0x90u | mc) << 8 | x << 16 | vel << 24);
+        if (input_on(t, x, vel))
+            midi_out_event(0x09u | (0x90u | mc) << 8 | x << 16 | vel << 24);
+        else                                        /* HOLD ADD let go of it */
+            midi_out_event(0x08u | (0x80u | mc) << 8 | x << 16);
     }
     in_key = 0;
     kb_chn[k] = (uint8_t)n;
@@ -803,7 +907,7 @@ static void key_on(uint32_t k, track_t *t)
 /* key k is up: the notes it started end, but those another key still holds */
 static void key_off(uint32_t k, track_t *t)
 {
-    uint32_t n = kb_chn[k], i, mc = trk_midi_ch(trk_index(t));
+    uint32_t n = kb_chn[k], i;
     kb_chn[k] = 0;
     for (i = 0; i < n; i++) {
         uint32_t x = kb_chord[k][i];
@@ -814,7 +918,7 @@ static void key_off(uint32_t k, track_t *t)
             continue;
         }
         input_off(t, x);
-        midi_out_event(0x08u | (0x80u | mc) << 8 | x << 16);
+        out_off(t, x);
     }
 }
 
@@ -867,9 +971,8 @@ static void ext_keys_block(void)
         if (!v) {
             if (ext_note[k]) {
                 n = ext_note[k] - 1u;
-                mc = trk_midi_ch(ext_trk[k] % NTRK);
                 input_off(&trk[ext_trk[k] % NTRK], n);
-                midi_out_event(0x08u | (0x80u | mc) << 8 | n << 16);
+                out_off(&trk[ext_trk[k] % NTRK], n);
                 ext_note[k] = 0;
             }
             continue;
@@ -882,8 +985,10 @@ static void ext_keys_block(void)
         ext_note[k] = (uint8_t)(n + 1u);
         ext_trk[k] = (uint8_t)sel;
         mc = trk_midi_ch(sel);
-        input_on(&trk[sel], n, v);
-        midi_out_event(0x09u | (0x90u | mc) << 8 | n << 16 | v << 24);
+        if (input_on(&trk[sel], n, v))
+            midi_out_event(0x09u | (0x90u | mc) << 8 | n << 16 | v << 24);
+        else                                        /* HOLD ADD let go of it */
+            midi_out_event(0x08u | (0x80u | mc) << 8 | n << 16);
     }
 }
 #endif
@@ -1572,6 +1677,9 @@ static void events_block(uint32_t n)
         }
         t->armp = t->p[P_AMODE];
         t->aholdp = t->p[P_AHOLD];
+        if (lt_was[i] && !latch_on(t))                /* HOLD off, or the arpeggiator on: the latch lets go */
+            lt_release(t);
+        lt_was[i] = (uint8_t)latch_on(t);
     }
 #if BOARD_SMK37
     smk_wheels_block();
