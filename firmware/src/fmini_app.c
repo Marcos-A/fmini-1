@@ -758,10 +758,23 @@ static uint8_t fa_ar_row;                                 /* 0 MODE, 1 RATE, 2 O
 static const uint8_t FA_AR_ID[5] = {P_AMODE, P_ARATE, P_AOCT, P_AGATE, P_AHOLD};
 static const char *const FA_AR_LB[FA_AR_N] = {"MODE", "RATE", "OCTAVES", "GATE", "HOLD", "TEMPO"};
 
+static void fa_hold_mode(uint32_t add);
+/* the HOLD line: OFF, REPLACE, ADD. HOLD (P_AHOLD, the track's; a long press on ARP turns it on / off) and its way
+ * (hold_add, seq.c; a setting, kept with GLOBAL's): with the arpeggiator off HOLD latches the notes played (seq.c) */
+static const char *const FA_HOLD_N[3] = {"OFF", "REPLACE", "ADD"};
+static uint32_t fa_hold_get(const track_t *t) { return t->p[P_AHOLD] ? 1u + (hold_add & 1u) : 0u; }
 static void fa_ar_turn(uint32_t row, int32_t s)
 {
     track_t *t = TSEL;
-    if (row < 5u) {
+    if (row == 4u) {
+        int32_t v = (int32_t)fa_hold_get(t) + (s > 0 ? 1 : -1);
+        v = v < 0 ? 0 : v > 2 ? 2 : v;
+        if (v)
+            fa_hold_mode((uint32_t)v - 1u);
+        t->p[P_AHOLD] = (int16_t)(v != 0);
+        motion_capture(t, P_AHOLD, t->p[P_AHOLD]);
+        ml_knob(t, P_AHOLD);
+    } else if (row < 5u) {
         const param_desc_t *d = track_desc(t, FA_AR_ID[row]);
         int16_t *vp = &t->p[FA_AR_ID[row]];
         *vp = (int16_t)param_turn(d, *vp, s);
@@ -795,7 +808,9 @@ static void fa_ar_dialog(void)
     for (i = 0; i < FA_AR_N; i++) {
         char val[16];
         const char *un;
-        if (i < 5u)
+        if (i == 4u)
+            str_cpy(val, FA_HOLD_N[fa_hold_get(t)], sizeof val);
+        else if (i < 5u)
             param_format(track_desc(t, FA_AR_ID[i]), t->p[FA_AR_ID[i]], val, &un);
         else
             fmt_int(val, song.g[G_BPM]);
@@ -804,7 +819,9 @@ static void fa_ar_dialog(void)
     fa_ctext(120, 196, &AF_S, FA_SEL "  " FA_ALG "  " FA_K14 "  ARP=CLOSE", FA_MU);
 }
 
-/* the ARP button: a tap turns it on / off (on another screen, while it is on, a tap only opens the pop-up); held HOLD on / off.
+/* the ARP button: a tap turns it on / off (on another screen, while it is on, a tap only opens the pop-up); held HOLD on / off
+ * (the arpeggiator on: the pop-up opens; off, HOLD latches the notes played: a notice "HOLD ADD" / "HOLD OFF" instead, since a
+ * tap in the pop-up would turn the arpeggiator on and end the latch).
  * The pop-up stays open until it is closed: no timeout */
 static uint8_t fa_arp_down, fa_arp_done, fa_ar_last = 1;
 /* SEQ held (as ARP's HOLD): the sequencer's settings pop-up, MODE RATE GATE TEMPO (the TEMPO row: TAP TEMPO). A tap on
@@ -1126,6 +1143,7 @@ static void fa_cfg_defaults(void)                         /* GLOBAL's settings a
     fa_clk = 0;
     glo_note_prio = 0;                      /* LAST: the default (2.6.3) */
     sus_rev = 0;                            /* PEDAL POLARITY: NORMAL */
+    hold_add = 0;                           /* HOLD: REPLACE */
     fa_tune_hz = 440;
     glo_tune_c = 0;
     glo_transpose = 0;
@@ -1141,6 +1159,9 @@ static void fa_cfg_load(void)
         fm_bend_mode = (uint8_t)(*fa_cfg_byte(4u + FA_NCC) & 3u);
         {   uint32_t vb = *fa_cfg_byte(23u + FA_NCC);   /* VELOCITY SENS. as the last sound had it: 0xD0 | v; else OFF */
             fm_vel_sens = (uint8_t)((vb & 0xFEu) == 0xD0u ? vb & 1u : 0u);
+        }
+        {   uint32_t hb = *fa_cfg_byte(31u + FA_NCC);   /* HOLD: 0x30 | 0 REPLACE, 1 ADD; anything else (erased): REPLACE */
+            hold_add = (uint8_t)((hb & 0xFEu) == 0x30u ? hb & 1u : 0u);
         }
         {   uint32_t np = *fa_cfg_byte(20u + FA_NCC);   /* NOTE PRIORITY 0 LAST, 1 LOW, 2 HIGH; erased (0xFF): LAST, the default */
             glo_note_prio = (uint8_t)(np <= 2u ? np : 0u);
@@ -1194,6 +1215,7 @@ static void fa_cfg_save(void)
     *fa_cfg_byte(19u + FA_NCC) = (uint8_t)(glo_transpose + 12);
     *fa_cfg_byte(20u + FA_NCC) = glo_note_prio;
     *fa_cfg_byte(17u + FA_NCC) = (uint8_t)(0xC0u | fa_clk);
+    *fa_cfg_byte(31u + FA_NCC) = (uint8_t)(0x30u | (hold_add & 1u));   /* HOLD: 0 REPLACE, 1 ADD */
 #if BOARD_SMK37
     *fa_cfg_byte(21u + FA_NCC) = (uint8_t)(0x80u | smk_out_mode);
     *fa_cfg_byte(22u + FA_NCC) = smk_out_ch;
@@ -1207,6 +1229,14 @@ static void fa_cfg_save(void)
             *fa_cfg_byte(9u + FA_NCC + i) = (uint8_t)song.g[FA_GID2[i]];
     }
     settings_save();                                      /* (deferred while anything plays) */
+}
+static void fa_hold_mode(uint32_t add)               /* HOLD's way (the ARP pop-up), kept at once */
+{
+    if (add == hold_add)
+        return;
+    hold_add = (uint8_t)add;
+    fa_cfg_dirty = 1;
+    fa_cfg_save();
 }
 static void fa_gl_close(void)
 {
@@ -1933,6 +1963,9 @@ static uint32_t fa_signature(void)
     h = (h ^ fa_sv_slot ^ (uint32_t)fa_sv_pos << 8 ^ (uint32_t)(fa_sv_conf | fa_sv_yes << 1) << 12 ^ (uint32_t)t->user << 16 ^ (uint32_t)fa_msg_on() << 24) * 16777619u;
     for (i = 0; i < 12u; i++)
         h = (h ^ (uint8_t)fa_sv_name[i]) * 16777619u;
+    h = (h ^ hold_add) * 16777619u;                        /* the ARP pop-up's HOLD line: REPLACE / ADD (P_AHOLD is in t->p) */
+    for (i = 0; i < 16u && fa_msg[i]; i++)                 /* the notice's text ("HOLD ADD" then "HOLD OFF" within its 1.5 s) */
+        h = (h ^ (uint8_t)fa_msg[i]) * 16777619u;
     h = (h ^ fa_sq ^ (uint32_t)fa_sq_rec << 1 ^ (uint32_t)fa_sq_cur << 2 ^ (uint32_t)song.playing << 8 ^ (uint32_t)fa_sq_title_on() << 7 ^
          (uint32_t)(song.playing ? t->seq_idx : 0u) << 9 ^ (uint32_t)fa_sq_blink() << 16 ^ (uint32_t)fa_sc << 20 ^ (uint32_t)fa_sc_row << 21) * 16777619u;
     for (i = 0; i < NSTEP; i++)
@@ -2451,7 +2484,14 @@ static void fa_buttons(uint32_t pressed)
             } else if (!fa_arp_done && (uint32_t)(fm1_ms - fa_arp_t0) >= 450u) {   /* the hold */
                 fa_arp_done = 1;
                 TSEL->p[P_AHOLD] = (int16_t)!TSEL->p[P_AHOLD];
-                fa_arp_show();
+                if (TSEL->p[P_AMODE])
+                    fa_arp_show();
+                else {                                    /* the arpeggiator off (the latch): no pop-up to tap away, a
+                                                           * notice (the ARP button blinks while HOLD is on) */
+                    str_cpy(fa_msg, "HOLD ", 16);
+                    str_cpy(fa_msg + 5, FA_HOLD_N[fa_hold_get(TSEL)], 11);
+                    fa_msg_until = fm1_ms + 1500u;
+                }
             }
         }
     }
@@ -3161,7 +3201,8 @@ static void fa_leds(void)
         led_put(nl, panel.btn[PG_LED[fa_page]], 1);          /* the page's button */
         led_put(nl, panel.btn[B_HOME], fa_page == FA_HOME_PAGE);   /* FILT is HOME's: HOME and EDIT both light */
     }
-    led_put(nl, panel.btn[B_ARP], TSEL->p[P_AMODE] != 0);
+    led_put(nl, panel.btn[B_ARP], TSEL->p[P_AMODE] != 0 ||        /* HOLD with the arpeggiator off (the latch): it blinks */
+                                  (TSEL->p[P_AHOLD] && ((fm1_ms >> 9) & 1u)));
     led_put(nl, panel.btn[B_SEQ], fa_sq != 0u || fa_sc != 0u);
     led_put(nl, panel.btn[B_REC], fa_sq_rec != 0u);
     if (fa_tp)                                              /* TAP TEMPO: EDIT blinks at the tempo */

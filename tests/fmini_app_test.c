@@ -623,6 +623,35 @@ int main(int argc, char **argv)
         if (!fa_ar) { printf("arp pop-up closed by itself\n"); return 1; }
         fpress(B_HOME);                                  /* HOME closes it; the arpeggio stays on */
         if (fa_ar || trk[0].p[P_AMODE] != 1) { printf("home closes arp (%d)\n", trk[0].p[P_AMODE]); return 1; }
+        {   /* the arpeggiator off: a hold is HOLD (the latch) with a notice, no pop-up; its way shows in it */
+            int16_t m = trk[0].p[P_AMODE];
+            trk[0].p[P_AMODE] = 0;
+            hold_add = 1;
+            fhold(B_ARP);
+            if (!trk[0].p[P_AHOLD] || fa_ar || trk[0].p[P_AMODE] || !fa_msg_on() || strcmp(fa_msg, "HOLD ADD")) {
+                printf("latch hold: hold %d pop-up %d mode %d msg '%s'\n", trk[0].p[P_AHOLD], fa_ar, trk[0].p[P_AMODE], fa_msg);
+                return 1;
+            }
+            {   uint32_t sg = fa_signature();
+                fhold(B_ARP);
+                if (trk[0].p[P_AHOLD] || fa_ar || strcmp(fa_msg, "HOLD OFF")) { printf("latch hold off: '%s'\n", fa_msg); return 1; }
+                if (fa_signature() == sg) { printf("the notice HOLD ADD -> HOLD OFF does not redraw\n"); return 1; }
+            }
+            fa_ar_turn(4, 1);                            /* the pop-up's HOLD line: OFF -> REPLACE (the way follows) */
+            if (!trk[0].p[P_AHOLD] || hold_add) { printf("HOLD line: REPLACE\n"); return 1; }
+            {   uint32_t sg = fa_signature();
+                fa_ar_turn(4, 1);
+                if (!trk[0].p[P_AHOLD] || !hold_add) { printf("HOLD line: ADD\n"); return 1; }
+                if (fa_signature() == sg) { printf("HOLD line: REPLACE -> ADD does not redraw\n"); return 1; }
+            }
+            fhold(B_ARP);                                /* a long press off keeps the way: on again is ADD */
+            fhold(B_ARP);
+            if (!trk[0].p[P_AHOLD] || !hold_add || strcmp(fa_msg, "HOLD ADD")) { printf("HOLD off / on keeps ADD: '%s'\n", fa_msg); return 1; }
+            fhold(B_ARP);
+            hold_add = 0;
+            fframes(2000);                               /* (the notice gone) */
+            trk[0].p[P_AMODE] = m;
+        }
         fpress(B_ARP);                                   /* on, off the pop-up: the tap only opens it */
         if (!fa_ar || trk[0].p[P_AMODE] != 1) { printf("arp tap opens (%d)\n", trk[0].p[P_AMODE]); return 1; }
         fpress(B_ARP);                                   /* on the pop-up: the tap turns it off */
